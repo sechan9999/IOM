@@ -2,7 +2,7 @@
 
 A prototype for tracking pre-departure tuberculosis screening cases, from chest X-ray through sputum culture, treatment and travel clearance.
 
-**Live dashboard:** https://sechan9999.github.io/iom/
+**Live dashboard:** https://sechan9999.github.io/IOM/ (live once GitHub Pages is turned on)
 
 All data in the dashboard is sample data.
 
