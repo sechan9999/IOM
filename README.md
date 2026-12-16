@@ -22,3 +22,11 @@ All data in the dashboard is sample data.
 ## Status rule
 
 Indeterminate or contaminated results are never counted as negative. A case with a contaminated culture or an indeterminate rifampicin result, and fewer than 3 valid cultures, is marked `indeterminate` and stays on travel hold until it is resolved.
+
+## v2 changes
+
+- Rates show their denominators and Wilson 95% confidence intervals.
+- Six-month p-chart of contamination rate with control limits.
+- AI triage threshold slider that shows sensitivity and specificity at the chosen cutoff.
+- Click a case row to see its timeline.
+- Upload a CSV to replace the sample data in the browser.
