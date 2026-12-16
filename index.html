@@ -70,7 +70,7 @@ pre,.scroll{overflow-x:auto}
 
 <section><h2>Six-month trend: specimen contamination with control limits</h2>
 <svg id="trend" width="100%" height="230" role="img" aria-label="Monthly specimen contamination rate with upper control limit"></svg>
-<p class="note">p-chart: a point above the dashed upper control limit (3 sigma) signals a real change, not chance.</p>
+<p class="note">p-chart: a point above the dashed upper control limit (3 sigma) signals a real change, not chance. Months with fewer than 30 specimens with results are drawn grey and marked "few"; they are not judged.</p>
 <details><summary>Trend as a table</summary><div class="scroll"><table><thead><tr><th>Month</th><th>Contaminated</th><th>Specimens</th><th>Rate</th><th>Upper limit</th></tr></thead><tbody id="trendtab"></tbody></table></div></details></section>
 
 <section><h2>Alerts: unresolved results</h2>
@@ -108,7 +108,7 @@ pre,.scroll{overflow-x:auto}
 {
 const $=i=>document.getElementById(i);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const DAY=864e5,THR_USED=60,DUE=14,TAT_T=60;
+const DAY=864e5,THR_USED=60,DUE=14,TAT_T=60,MIN_N=30;
 const iso=t=>t==null?"":new Date(t).toISOString().slice(0,10);
 const pd=s=>{s=(s||"").trim();if(!s)return null;const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s);if(!m)return NaN;const t=Date.UTC(+m[1],+m[2]-1,+m[3]);return iso(t)==s?t:NaN};
 const mon=t=>iso(t).slice(0,7);
@@ -223,7 +223,7 @@ Data as of ${iso(ASOF)} · ${SRC=="sample"?"sample data":"uploaded file"} · sta
 - Applicants screened: ${C.length}
 - Referred for sputum testing: ${ref.length} (${pct(ref.length,C.length)})
 - Confirmed active TB: ${C.filter(d=>d.conf).length} (rifampicin-resistant: ${C.filter(d=>d.dst=="rifampicin-resistant").length})
-- Specimen contamination: ${pct(sp.x,sp.n)} (${sp.x}/${sp.n}; ${ci(sp.x,sp.n)}; target ${tg*100}%)
+- Specimen contamination: ${pct(sp.x,sp.n)} (${sp.x}/${sp.n}; ${ci(sp.x,sp.n)}; target ${tg*100}%)${sp.n<MIN_N?` - fewer than ${MIN_N} specimens with results, too few to judge`:""}
 - Status now: ${Object.keys(ST).map(k=>`${ST[k][0].replace("*","")} ${cnt(k)}`).join("; ")}
 - Days to culture result: median ${q(v,.5)??"n/a"}, IQR ${q(v,.25)??"-"} to ${q(v,.75)??"-"}, ${ref.filter(d=>d.pend).length} pending
 - Open alerts from this month: ${C.filter(d=>d.st=="ind").length}, overdue: ${C.filter(d=>d.st=="ind"&&d.alert!=null&&ASOF>d.alert+DUE*DAY).length}
@@ -242,10 +242,10 @@ function drawTrend(D,tg){
   g+=`<polyline points="${pts.map((p,i)=>`${X(i)},${Y(Math.min(ym,ul(p)))}`).join(" ")}" fill="none" stroke="var(--ink)" stroke-dasharray="5 4"/>`;
   g+=`<line x1="${L}" x2="${W-R}" y1="${Y(pb)}" y2="${Y(pb)}" stroke="var(--br)" opacity=".6"/>`;
   g+=`<polyline points="${pts.map((p,i)=>`${X(i)},${Y(p.x/Math.max(1,p.n))}`).join(" ")}" fill="none" stroke="var(--mg)" stroke-width="2.5"/>`;
-  pts.forEach((p,i)=>{const r=p.x/Math.max(1,p.n),out=r>ul(p);
-    g+=`<circle cx="${X(i)}" cy="${Y(r)}" r="${out?7:4.5}" fill="${out?"var(--mg)":"var(--card)"}" stroke="var(--mg)" stroke-width="2"><title>${esc(p.m)}: ${p.x}/${p.n}</title></circle><text x="${X(i)}" y="${H-8}" text-anchor="middle">${esc(p.m.slice(2))}${out?" !":""}</text>`});
+  pts.forEach((p,i)=>{const r=p.x/Math.max(1,p.n),few=p.n<MIN_N,out=!few&&r>ul(p);
+    g+=`<circle cx="${X(i)}" cy="${Y(r)}" r="${out?7:4.5}" fill="${out?"var(--mg)":"var(--card)"}" stroke="${few?"var(--mut)":"var(--mg)"}" stroke-width="2" ${few?'stroke-dasharray="2 2"':""}><title>${esc(p.m)}: ${p.x}/${p.n}${few?" (too few specimens to judge)":""}</title></circle><text x="${X(i)}" y="${H-8}" text-anchor="middle">${esc(p.m.slice(2))}${out?" !":few?" (few)":""}</text>`});
   svg.setAttribute("viewBox",`0 0 ${W} ${H}`);svg.innerHTML=g;
-  $("trendtab").innerHTML=pts.map(p=>`<tr><td>${p.m}</td><td>${p.x}</td><td>${p.n}</td><td>${pct(p.x,p.n)}</td><td>${(ul(p)*100).toFixed(1)}%${p.x/Math.max(1,p.n)>ul(p)?" (above)":""}</td></tr>`).join("");
+  $("trendtab").innerHTML=pts.map(p=>`<tr><td>${p.m}</td><td>${p.x}</td><td>${p.n}</td><td>${pct(p.x,p.n)}</td><td>${(ul(p)*100).toFixed(1)}%${p.n<MIN_N?" (too few specimens to judge)":p.x/Math.max(1,p.n)>ul(p)?" (above)":""}</td></tr>`).join("");
 }
 
 // Step 7. Case detail: only events recorded in the data

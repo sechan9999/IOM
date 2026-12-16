@@ -76,6 +76,7 @@ The CSV stays in the browser; nothing is uploaded to a server.
 - Monthly report by X-ray month, with an as-of date and the rules version.
 - Case timeline shows only recorded events; otherwise "No record".
 - CSV template download, a parser that handles quoted values, and row validation.
+- v3.1: months with fewer than 30 specimens with results are shown grey, marked "few" and not judged, in the trend chart, its table and the report.
 
 ## v2 changes
 
