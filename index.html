@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TB Screening Pipeline Monitor</title>
-<meta name="claude:search" content="A prototype dashboard with six-month trends, control charts and AI threshold trade-offs for tracking pre-departure tuberculosis screening cases from chest X-ray through sputum culture, treatment and travel clearance. Shows case status counts, contamination and turnaround by lab site, an AI X-ray triage reading queue, and alerts for indeterminate or contaminated results. Map-legend styled monitoring console with sample data.">
+<meta name="claude:search" content="Prototype dashboard for pre-departure TB screening: case status with positive-first rules, specimen-level contamination with Wilson intervals and p-chart, turnaround with IQR, alerts with owner and due date, AI triage of unread X-rays with what-if threshold metrics, latent TB cascade, monthly report and validated CSV upload. Sample data only.">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fbfbf2,#0d1c24);--sea:light-dark(#bfe3ee,#12303d);--ink:light-dark(#13242e,#e6eef0);--mut:light-dark(#4b5c66,#9fb3bb);--br:light-dark(#a8551b,#e08a4c);--mg:#d6127e;--line:light-dark(#d9dccb,#23404c);--card:light-dark(#fff,#10252f)}
@@ -22,6 +22,10 @@ section{padding:26px 0;border-bottom:1px solid var(--line)}
 .row{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.5em;gap:10px;align-items:center;margin:6px 0;font-size:14px}
 .bar{height:16px;background:var(--line);position:relative}.bar i{display:block;height:100%;background:var(--br)}
 .bar i.m{background:var(--mg)}.tgt{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+.row.sel span:first-child{font-weight:800}.row.sel .bar{outline:2px solid var(--ink)}
+.over{color:var(--mg);font-weight:600}
+.err{color:var(--mg);font-size:13px}
+.cas{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .flow{display:flex;flex-wrap:wrap;gap:8px}
 .st{flex:1 1 120px;padding:10px;border:1px solid var(--line);background:var(--card)}
 .st b{font-size:24px;display:block}.st span{font-size:13px;color:var(--mut)}
@@ -47,151 +51,256 @@ pre,.scroll{overflow-x:auto}
 <body>
 <header><div class="wrap">
 <h1 id="headline">TB Screening Pipeline Monitor</h1>
-<p>Tracks each applicant from chest X-ray to travel clearance, flags contaminated and indeterminate results, and ranks X-rays for reading by AI score.</p>
+<p>Tracks each applicant from chest X-ray to travel clearance, flags unresolved results, and ranks unread X-rays by AI score. A prototype for discussion, not a clinical system: final clearance always needs a clinician and the destination country's rules.</p>
 <div class="ctl" style="margin-top:14px"><label>Site <select id="site"></select></label><button id="regen">New sample batch</button></div>
 <div class="kpis" id="kpis"></div>
-<p class="note" id="srcnote">Sample data: 1,200 made-up applicants over six months across four made-up sites. No real people.</p>
+<p class="note" id="srcnote"></p>
 </div></header>
 
 <main class="wrap">
-<section><h2>Where each case stands</h2><div class="flow" id="flow"></div></section>
+<section><h2>Where each case stands</h2><div class="flow" id="flow"></div>
+<p class="note">* Meets the rule set's criteria only. A clinician confirms clearance under the destination country's current guidance.</p></section>
 
 <section class="grid">
-<div><h2>Culture contamination by lab site</h2><div id="contam"></div><p class="note">Black line marks the 5% target for solid media. Grey band is the 95% Wilson interval; with few cultures it is wide, so a single result can swing the rate.</p></div>
-<div><h2>Median days from X-ray to final result</h2><div id="tat"></div><p class="note">Culture results can take up to 8 weeks; molecular tests shorten time to first answer.</p></div>
+<div><h2>Culture contamination, all sites compared</h2>
+<div class="ctl"><label>Target <select id="media"><option value="0.05">Solid media, 5%</option><option value="0.10">Liquid media, 10%</option></select></label></div>
+<div id="contam"></div><p class="note">Counted per specimen, not per person. Black line is the target; grey band is the 95% Wilson interval. The selected site is outlined.</p></div>
+<div><h2>Days from X-ray to final culture result, all sites compared</h2><div id="tat"></div><p class="note" id="tatnote"></p></div>
 </section>
 
-<section><h2>Six-month trend: contamination rate with control limits</h2>
-<svg id="trend" width="100%" height="230" role="img" aria-label="Monthly contamination rate with upper control limit"></svg>
-<p class="note">p-chart: points above the dashed upper control limit (3 sigma) signal a real change, not chance.</p></section>
+<section><h2>Six-month trend: specimen contamination with control limits</h2>
+<svg id="trend" width="100%" height="230" role="img" aria-label="Monthly specimen contamination rate with upper control limit"></svg>
+<p class="note">p-chart: a point above the dashed upper control limit (3 sigma) signals a real change, not chance.</p>
+<details><summary>Trend as a table</summary><div class="scroll"><table><thead><tr><th>Month</th><th>Contaminated</th><th>Specimens</th><th>Rate</th><th>Upper limit</th></tr></thead><tbody id="trendtab"></tbody></table></div></details></section>
 
-<section><h2>Alerts: indeterminate or contaminated results</h2>
-<p class="note">Select a row to see the case timeline.</p><div class="scroll"><table class="stack"><thead><tr><th>Applicant</th><th>Site</th><th>Issue</th><th>Days open</th><th>Next action</th></tr></thead><tbody id="alerts"></tbody></table></div><div id="detail" hidden></div></section>
+<section><h2>Alerts: unresolved results</h2>
+<p class="note">Contaminated cultures or indeterminate tests without a valid repeat. Due date is 14 days after the alert. Select a row to see the recorded events.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Applicant</th><th>Site</th><th>Issue</th><th>Alert date</th><th>Days open</th><th>Owner</th><th>Due</th><th>Next action</th></tr></thead><tbody id="alerts"></tbody></table></div><div id="detail" tabindex="-1" hidden></div></section>
 
-<section><h2>AI X-ray triage: reading queue</h2>
-<p class="note">CAD score 0 to 100 from an AI reader (simulated). Highest scores are read first; scores at or above the threshold, or any symptoms, go straight to sputum testing.</p>
+<section><h2>AI X-ray triage: unread X-rays</h2>
+<p class="note">Only X-rays not yet read by a radiologist, age 15 and over. CAD score 0 to 100 from an AI reader (simulated). The threshold in use is <b>60</b>: at or above it, or with symptoms, the applicant goes to sputum testing before the read.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Applicant</th><th>Site</th><th>Age</th><th>X-ray date</th><th>CAD score</th><th>Symptoms</th><th>Route</th></tr></thead><tbody id="queue"></tbody></table></div>
+<h3>What-if: a different threshold</h3>
 <div class="ctl"><label>Threshold <input id="thr" type="range" min="10" max="95" value="60" style="width:14em"></label> <b id="thrv">60</b></div>
 <div class="trs" id="thrm"></div>
-<p class="note">Compared against the simulated final diagnosis (culture or molecular result). Lower thresholds catch more cases but send more people to sputum testing.</p>
-<div class="scroll"><table class="stack"><thead><tr><th>Applicant</th><th>Site</th><th>Age</th><th>CAD score</th><th>Symptoms</th><th>Route</th></tr></thead><tbody id="queue"></tbody></table></div></section>
+<p class="note" id="thrnote"></p>
+<div class="scroll"><table><thead><tr><th>Group</th><th>Screened</th><th>TB cases</th><th>Sensitivity</th><th>Specificity</th></tr></thead><tbody id="sub"></tbody></table></div></section>
 
-<section><h2>Monthly report draft</h2><pre id="report" style="white-space:pre-wrap;background:var(--card);border:1px solid var(--line);padding:14px"></pre><button id="copy">Copy report</button> <span id="cmsg" class="note"></span></section>
+<section><h2>Latent TB cascade</h2><div class="cas" id="cas"></div><p class="note">IGRA tested, positive, preventive treatment started and completed, all ages. Active TB cases are excluded.</p></section>
+
+<section><h2>Monthly report draft</h2>
+<div class="ctl"><label>Month <select id="rmonth"></select></label></div>
+<pre id="report" style="white-space:pre-wrap;background:var(--card);border:1px solid var(--line);padding:14px"></pre><button id="copy">Copy report</button> <span id="cmsg" class="note"></span></section>
 
 <section><details><summary>Use your own data (CSV)</summary>
-<p>Columns: id, site, age, symptoms (0/1), cad (0-100), contaminated (0/1), indeterminate (0/1), positive (0/1), treatment (none/ongoing/complete), days, month (YYYY-MM), igra_positive (0/1). Data stays in this browser.</p>
-<input type="file" id="csv" accept=".csv,text/csv"> <span id="csvmsg" class="note"></span></details></section>
+<p>Download the template, fill one row per applicant, and upload it. Dates are YYYY-MM-DD; yes/no fields are 1 or 0. Required: id, site, age, symptoms, cxr_date, cad, referred. Rows with errors are skipped and listed. Data stays in this browser.</p>
+<button id="tpl">Download template</button> <input type="file" id="csv" accept=".csv,text/csv"> <span id="csvmsg" class="note"></span><div id="csverr" class="err"></div></details></section>
 
-<section><details><summary>Status rules used by the pipeline</summary><ol>
-<li>Any contaminated culture or indeterminate test with no valid repeat: <b>Indeterminate, on hold</b>.</li>
-<li>Culture or molecular positive and treatment not complete: <b>Active TB, on treatment, on hold</b>.</li>
-<li>Abnormal X-ray or symptoms with results pending: <b>In progress, on hold</b>.</li>
-<li>Normal X-ray and no symptoms, or all cultures negative: <b>Cleared</b> (latent TB flagged for follow-up).</li>
-<li>Treatment complete with negative follow-up cultures: <b>Cleared after treatment</b>.</li></ol></details></section>
+<section><details><summary>Status rules (v3.0), applied in this order</summary><ol>
+<li>Culture or molecular test positive: <b>Active TB, hold</b>. This comes first, even if another specimen was contaminated.</li>
+<li>Active TB with treatment end date and a negative follow-up culture: <b>Meets post-treatment criteria*</b>.</li>
+<li>Referred, results back, not positive, and fewer than 3 valid cultures or an unresolved indeterminate test: <b>Unresolved result, hold</b>.</li>
+<li>Referred with cultures pending, or X-ray not yet read and not referred: <b>Pending, hold</b>.</li>
+<li>Everything else, meaning a read normal X-ray with no symptoms, or 3 valid negative cultures: <b>Meets clearance criteria*</b>.</li>
+</ol><p class="note">The Databricks pipeline in the repository implements the same rules. It is a design example and is not connected to this page.</p></details></section>
 </main>
-
 <script>
 {
 const $=i=>document.getElementById(i);
-let SITES=["Site A","Site B","Site C","Site D"];
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const DAY=864e5,THR_USED=60,DUE=14,TAT_T=60;
+const iso=t=>t==null?"":new Date(t).toISOString().slice(0,10);
+const pd=s=>{s=(s||"").trim();if(!s)return null;const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(s);if(!m)return NaN;const t=Date.UTC(+m[1],+m[2]-1,+m[3]);return iso(t)==s?t:NaN};
+const mon=t=>iso(t).slice(0,7);
 let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};
-let data=[],MONTHS=[];
-function months(){const d=new Date(),m=[];for(let k=5;k>=0;k--){const x=new Date(d.getFullYear(),d.getMonth()-k,1);m.push(x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0"))}return m}
+let data=[],SITES=[],MONTHS=[],ASOF=0,SRC="sample";
+
+// Step 1. Sample generator: one record per applicant, with dates and specimen counts
 function gen(){
-  data=[];MONTHS=months();SITES=["Site A","Site B","Site C","Site D"];const cr=[0.03,0.04,0.09,0.05];
-  for(let i=0;i<1200;i++){
-    const s=Math.floor(rnd()*4),mi=Math.floor(rnd()*6),age=Math.floor(2+rnd()*60);
+  data=[];SITES=["Site A","Site B","Site C","Site D"];const cr=[0.025,0.035,0.04,0.03];
+  const n=new Date();ASOF=Date.UTC(n.getFullYear(),n.getMonth(),n.getDate());
+  const m0=Date.UTC(n.getFullYear(),n.getMonth()-5,1),m3=Date.UTC(n.getFullYear(),n.getMonth()-3,1),m1=Date.UTC(n.getFullYear(),n.getMonth()-1,1);
+  const span=(ASOF-m0)/DAY;
+  for(let i=0;i<2400;i++){
+    const s=Math.floor(rnd()*4),cxr=m0+Math.floor(rnd()*(span+1))*DAY,age=Math.floor(2+rnd()*60);
     const tb=rnd()<0.025,sym=tb?rnd()<0.55:rnd()<0.08;
     const cad=Math.round(Math.max(0,Math.min(100,tb?40+rnd()*60:(sym?25:5)+rnd()*55)));
-    const abn=cad>=60||sym;
-    const c=cr[s]+(s==2&&mi>=4?0.08:0);
-    let contam=false,ind=false,pos=false,tx="none",days=Math.round(3+rnd()*8);
-    if(abn){contam=rnd()<c;ind=!contam&&rnd()<0.04;pos=!contam&&!ind&&tb;days=Math.round(28+rnd()*30+(s==2?12:0));
-      if(pos)tx=mi<3?"complete":"ongoing";if(mi==5&&!contam&&!ind&&rnd()<0.35)days=null;}
-    data.push({id:"A-"+String(1001+i),site:SITES[s],age,sym,cad,abn,contam,ind,pos,tb,tx,days,month:MONTHS[mi],igra:age<15&&rnd()<0.08});
+    const d={id:"A-"+(1001+i),site:SITES[s],age,sex:rnd()<0.5?"F":"M",sym,cxr,cad,read:true,ref:cad>=THR_USED||sym,
+      spec:0,con:0,valid:null,cpos:false,mpos:false,mind:false,pend:false,res:null,alert:null,rep:false,owner:"",dst:"",
+      txs:null,txe:null,fu:false,igt:false,igp:false,tps:null,tpc:null,dx:tb};
+    if(cxr>ASOF-10*DAY)d.read=rnd()<0.4;
+    if(d.ref){
+      const c=cr[s]+(s==2&&cxr>=m3&&cxr<m1?0.09:0),tat=Math.round(28+rnd()*30+(s==2?12:0));
+      if(cxr+3*DAY<=ASOF){d.mpos=tb&&rnd()<0.85;d.mind=!d.mpos&&rnd()<0.03}
+      d.spec=3;
+      if(cxr+tat*DAY>ASOF)d.pend=true;
+      else{d.res=cxr+tat*DAY;for(let k=0;k<3;k++)if(rnd()<c)d.con++;d.valid=3-d.con;d.cpos=tb&&d.valid>0&&rnd()<0.9;
+        if((d.con>0||d.mind)&&!d.cpos&&!d.mpos){d.alert=d.con>0?d.res:cxr+3*DAY;d.owner=d.con>0?"Lab QA":"Panel physician";
+          if(rnd()<Math.min(0.8,(ASOF-d.alert)/DAY/40)){d.rep=true;d.spec+=d.con;d.valid=3}}}
+      if(d.mpos||d.cpos){d.dst=rnd()<0.04?"rifampicin-resistant":"susceptible";
+        const st=d.mpos?cxr+5*DAY:d.res+3*DAY,dur=(age>=12&&rnd()<0.4)?120:180;
+        if(st<=ASOF){d.txs=st;if(st+dur*DAY<=ASOF){d.txe=st+dur*DAY;d.fu=d.txe+30*DAY<=ASOF&&rnd()<0.9}}}
+    }
+    if(age>=2&&rnd()<0.7){d.igt=true;d.igp=!(d.mpos||d.cpos)&&rnd()<(age<15?0.06:0.12);
+      const t=cxr+(14+Math.floor(rnd()*14))*DAY;if(d.igp&&rnd()<0.7&&t<=ASOF){d.tps=t;if(t+90*DAY<=ASOF&&rnd()<0.8)d.tpc=t+90*DAY}}
+    data.push(d);
   }
-  status();
+  SRC="sample";finish();
 }
-function status(){for(const d of data){d.abn=d.cad>=60||d.sym;
-  d.st=(d.contam||d.ind)?"ind":(d.pos&&d.tx!="complete")?"tx":(d.abn&&!d.pos&&d.days==null)?"prog":(d.pos&&d.tx=="complete")?"clrtx":"clr";}}
-const ST={prog:["In progress","t-prog"],ind:["Indeterminate","t-ind"],tx:["Active TB, on treatment","t-hold"],clr:["Cleared","t-clr"],clrtx:["Cleared after treatment","t-clr"]};
-const med=a=>{a=a.filter(x=>x!=null);if(!a.length)return 0;a=[...a].sort((x,y)=>x-y);const m=a.length>>1;return a.length%2?a[m]:Math.round((a[m-1]+a[m])/2)};
+
+// Step 2. Flags and status, in priority order (positive result first)
+function flags(d){
+  d.conf=d.cpos||d.mpos;
+  d.unres=!d.conf&&d.ref&&!d.pend&&((d.mind&&!d.rep)||d.valid==null||d.valid<3);
+  d.st=d.conf?(d.txe&&d.fu?"clrtx":"tx"):d.unres?"ind":((d.ref&&d.pend)||(!d.ref&&!d.read))?"prog":"clr";
+  d.hold=["tx","ind","prog"].includes(d.st);
+  d.days=d.res!=null?Math.round((d.res-d.cxr)/DAY):null;
+}
+function finish(){data.forEach(flags);const ms=[...new Set(data.map(d=>mon(d.cxr)))].sort();MONTHS=ms.slice(-6);
+  $("site").innerHTML=["All",...SITES].map(s=>`<option>${esc(s)}</option>`).join("");
+  $("rmonth").innerHTML=[...MONTHS].reverse().map((m,i)=>`<option${i==(MONTHS.length>1?1:0)?" selected":""}>${m}</option>`).join("");
+  $("srcnote").textContent=SRC=="sample"?`Sample data: 2,400 made-up applicants over six months at four made-up sites, as of ${iso(ASOF)}. No real people.`:`Your file: ${data.length} applicants at ${SITES.length} sites, as of ${iso(ASOF)} (latest date in the file).`;
+  $("detail").hidden=true;}
+const ST={tx:["Active TB, hold","t-hold"],ind:["Unresolved result, hold","t-ind"],prog:["Pending, hold","t-prog"],clr:["Meets clearance criteria*","t-clr"],clrtx:["Meets post-treatment criteria*","t-clr"]};
+
+// Step 3. Statistics helpers
+const q=(a,p)=>{a=a.filter(x=>x!=null).sort((x,y)=>x-y);if(!a.length)return null;const i=(a.length-1)*p,l=Math.floor(i);return Math.round(a[l]+(a[Math.min(l+1,a.length-1)]-a[l])*(i-l))};
 const wilson=(x,n)=>{if(!n)return[0,0];const z=1.96,p=x/n,d=1+z*z/n,c=(p+z*z/(2*n))/d,h=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d;return[Math.max(0,c-h),Math.min(1,c+h)]};
-const pct=(a,b)=>(100*a/Math.max(1,b)).toFixed(1)+"%";
-function siteC(s){const a=data.filter(d=>d.site==s&&d.abn);const x=a.filter(d=>d.contam).length;return{s,x,n:a.length,r:x/Math.max(1,a.length),ci:wilson(x,a.length)}}
+const pct=(a,b)=>b?(100*a/b).toFixed(1)+"%":"n/a";
+const ci=(x,n)=>{if(!n)return"no data";const[l,h]=wilson(x,n);return`95% CI ${(l*100).toFixed(1)} to ${(h*100).toFixed(1)}%`};
+const specs=A=>{const r=A.filter(d=>d.ref&&!d.pend);return{x:r.reduce((s,d)=>s+d.con,0),n:r.reduce((s,d)=>s+d.spec,0)}};
+
 function render(){
-  const f=$("site").value,D=f=="All"?data:data.filter(d=>d.site==f);
-  const abn=D.filter(d=>d.abn),hold=D.filter(d=>["prog","ind","tx"].includes(d.st));
-  const cul=abn.length,con=abn.filter(d=>d.contam).length,[lo,hi]=wilson(con,cul);
-  $("kpis").innerHTML=[[D.length,"applicants screened"],[pct(abn.length,D.length),"abnormal X-ray or symptoms",0,`${abn.length} cases`],[D.filter(d=>d.pos).length,"confirmed active TB"],[pct(con,cul),"cultures contaminated",lo>0.05,`${con}/${cul}, 95% CI ${(lo*100).toFixed(1)} to ${(hi*100).toFixed(1)}%`],[hold.length,"travel on hold",1],[med(abn.map(d=>d.days))+" d","median time to final result"]]
+  const f=$("site").value,D=f=="All"?data:data.filter(d=>d.site==f),tg=+$("media").value;
+  const ref=D.filter(d=>d.ref),hold=D.filter(d=>d.hold),sp=specs(D),[lo]=wilson(sp.x,sp.n);
+  const done=ref.map(d=>d.days).filter(x=>x!=null),pend=ref.filter(d=>d.pend).length;
+  $("kpis").innerHTML=[[D.length,"applicants screened"],[pct(ref.length,D.length),"referred for sputum testing",0,`${ref.length} applicants`],[D.filter(d=>d.conf).length,"confirmed active TB"],[pct(sp.x,sp.n),"specimens contaminated",lo>tg,`${sp.x}/${sp.n} specimens, ${ci(sp.x,sp.n)}`],[hold.length,"travel on hold",1],[(q(done,.5)??"n/a")+" d","median days to culture result",0,`IQR ${q(done,.25)} to ${q(done,.75)}; ${pend} still pending`]]
    .map(([v,l,h,sub])=>`<div class="k${h?" hot":""}"><b>${esc(v)}</b><span>${esc(l)}</span>${sub?`<small>${esc(sub)}</small>`:""}</div>`).join("");
-  const sc=SITES.map(siteC),flag=sc.filter(c=>c.ci[0]>0.05).sort((a,b)=>b.r-a.r),top=[...sc].sort((a,b)=>b.r-a.r)[0];
-  $("headline").textContent=flag.length?`${flag[0].s} contamination is ${(flag[0].r*100).toFixed(0)}%, clearly above the 5% target`:top&&top.r>0.05?`${top.s} contamination is ${(top.r*100).toFixed(0)}%, above target but not yet a clear signal`:"All sites are under the 5% contamination target";
+  const sc=SITES.map(s=>{const c=specs(data.filter(d=>d.site==s));return{s,...c,r:c.x/Math.max(1,c.n),ci:wilson(c.x,c.n)}});
+  const me=f=="All"?null:sc.find(c=>c.s==f),flag=sc.filter(c=>c.ci[0]>tg).sort((a,b)=>b.r-a.r),top=[...sc].sort((a,b)=>b.r-a.r)[0];
+  const say=(c)=>c.ci[0]>tg?`${c.s} specimen contamination is ${(c.r*100).toFixed(1)}%, clearly above the ${tg*100}% target`:c.r>tg?`${c.s} specimen contamination is ${(c.r*100).toFixed(1)}%, above target but not yet a clear signal`:`${c.s} specimen contamination is ${(c.r*100).toFixed(1)}%, under the ${tg*100}% target`;
+  $("headline").textContent=me?say(me):flag.length?say(flag[0]):top&&top.r>tg?say(top):`All sites are under the ${tg*100}% contamination target`;
   const cnt=k=>D.filter(d=>d.st==k).length;
   $("flow").innerHTML=Object.keys(ST).map(k=>`<div class="st"><b class="${ST[k][1]}">${cnt(k)}</b><span>${ST[k][0]}</span></div>`).join("");
-  const mx=Math.max(0.2,...sc.map(c=>c.ci[1]));
-  $("contam").innerHTML=sc.map(c=>`<div class="row"><span>${esc(c.s)}</span><div class="bar"><i class="${c.ci[0]>0.05?"m":""}" style="width:${c.r/mx*100}%"></i><b class="ci" style="left:${c.ci[0]/mx*100}%;width:${(c.ci[1]-c.ci[0])/mx*100}%"></b><b class="tgt" style="left:${0.05/mx*100}%"></b></div><span>${(c.r*100).toFixed(1)}% <small class="note">${c.x}/${c.n}</small></span></div>`).join("");
-  const tats=SITES.map(s=>[s,med(data.filter(d=>d.site==s&&d.abn).map(d=>d.days))]),tm=Math.max(...tats.map(t=>t[1]),1);
-  $("tat").innerHTML=tats.map(([s,v])=>`<div class="row"><span>${esc(s)}</span><div class="bar"><i style="width:${v/tm*100}%"></i></div><span>${v} d</span></div>`).join("");
-  drawTrend(D);
-  $("alerts").innerHTML=D.filter(d=>d.st=="ind").sort((a,b)=>b.days-a.days).slice(0,12).map(d=>`<tr class="click" tabindex="0" data-id="${esc(d.id)}"><td>${esc(d.id)}</td><td>${esc(d.site)}</td><td><span class="tag t-ind">${d.contam?"Culture contaminated":"Indeterminate result"}</span></td><td>${d.days}</td><td>${d.contam?"Recollect 3 sputum, check transport":"Repeat test, specialist review"}</td></tr>`).join("")||'<tr><td colspan="5">No open alerts</td></tr>';
-  const t=+$("thr").value;$("thrv").textContent=t;
-  $("queue").innerHTML=D.filter(d=>d.age>=15).sort((a,b)=>b.cad-a.cad).slice(0,10).map(d=>`<tr class="click" tabindex="0" data-id="${esc(d.id)}"><td>${esc(d.id)}</td><td>${esc(d.site)}</td><td>${d.age}</td><td><b>${d.cad}</b></td><td>${d.sym?"Yes":"No"}</td><td><span class="tag ${d.cad>=t||d.sym?"t-hold":"t-prog"}">${d.cad>=t||d.sym?"Sputum testing now":"Radiologist read"}</span></td></tr>`).join("");
-  const A=D.filter(d=>d.age>=15),hasT=A.some(d=>d.tb!=null),P=A.filter(d=>d.tb),N=A.filter(d=>!d.tb),sent=A.filter(d=>d.cad>=t||d.sym);
-  const tp=P.filter(d=>d.cad>=t||d.sym).length,tn=N.filter(d=>!(d.cad>=t||d.sym)).length;
-  $("thrm").innerHTML=hasT?[[pct(tp,P.length),"sensitivity"],[pct(tn,N.length),"specificity"],[sent.length,"sent to sputum testing"],[P.length-tp,"TB cases missed",P.length-tp>0]].map(([v,l,h])=>`<div class="k${h?" hot":""}"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join(""):'<p class="note">Your data has no final diagnosis column, so accuracy cannot be shown.</p>';
-  $("report").textContent=`TB screening monthly report (${f=="All"?"all sites":f}, ${$("srcnote").dataset.src||"sample data"})
-- Applicants screened: ${D.length}
-- Abnormal X-ray or symptoms: ${abn.length} (${pct(abn.length,D.length)})
-- Confirmed active TB: ${D.filter(d=>d.pos).length}; on treatment: ${cnt("tx")}; cleared after treatment: ${cnt("clrtx")}
-- Culture contamination: ${pct(con,cul)} (${con}/${cul}; 95% CI ${(lo*100).toFixed(1)}-${(hi*100).toFixed(1)}%; target under 5%)
-- Indeterminate or contaminated, open: ${cnt("ind")}
-- Median days to final result: ${med(abn.map(d=>d.days))}
-- Travel on hold: ${hold.length}
-- Children under 15 with positive IGRA, referred for follow-up: ${D.filter(d=>d.igra).length}
-- AI triage at threshold ${t}: ${sent.length} sent to sputum testing${hasT?`, sensitivity ${pct(tp,P.length)}`:""}
-Action: ${flag.length?`review specimen collection, transport and processing at ${flag.map(c=>c.s).join(", ")}`:"maintain current quality checks"}.`;
+  const mx=Math.max(tg*2,...sc.map(c=>c.ci[1]));
+  $("contam").innerHTML=sc.map(c=>`<div class="row${c.s==f?" sel":""}"><span>${esc(c.s)}</span><div class="bar"><i class="${c.ci[0]>tg?"m":""}" style="width:${c.r/mx*100}%"></i><b class="ci" style="left:${c.ci[0]/mx*100}%;width:${(c.ci[1]-c.ci[0])/mx*100}%"></b><b class="tgt" style="left:${tg/mx*100}%"></b></div><span>${(c.r*100).toFixed(1)}% <small class="note">${c.x}/${c.n}</small></span></div>`).join("");
+  const tats=SITES.map(s=>{const A=data.filter(d=>d.site==s&&d.ref),v=A.map(d=>d.days).filter(x=>x!=null);return{s,m:q(v,.5)??0,lo:q(v,.25)??0,hi:q(v,.75)??0,w:v.filter(x=>x<=TAT_T).length,n:v.length,p:A.filter(d=>d.pend).length}}),tm=Math.max(...tats.map(t=>t.hi),1);
+  $("tat").innerHTML=tats.map(t=>`<div class="row${t.s==f?" sel":""}"><span>${esc(t.s)}</span><div class="bar"><i style="width:${t.m/tm*100}%"></i><b class="ci" style="left:${t.lo/tm*100}%;width:${(t.hi-t.lo)/tm*100}%"></b></div><span>${t.m} d</span></div><div class="note" style="margin:-4px 0 6px 8em">IQR ${t.lo} to ${t.hi} d · ${pct(t.w,t.n)} within ${TAT_T} days · ${t.p} pending</div>`).join("");
+  $("tatnote").textContent=`Bar is the median, grey band the interquartile range. Pending cases are not in these numbers, so the median is a lower bound until they finish.`;
+  drawTrend(D,tg);
+  const al=D.filter(d=>d.st=="ind").map(d=>({d,open:d.alert!=null?Math.round((ASOF-d.alert)/DAY):null})).sort((a,b)=>(b.open??-1)-(a.open??-1));
+  $("alerts").innerHTML=al.slice(0,15).map(({d,open})=>{const due=d.alert!=null?d.alert+DUE*DAY:null,over=due!=null&&ASOF>due;
+    return`<tr class="click" tabindex="0" role="button" data-id="${esc(d.id)}"><td>${esc(d.id)}</td><td>${esc(d.site)}</td><td><span class="tag t-ind">${d.con>0?`${d.con} of ${d.spec} cultures contaminated`:d.mind?"Molecular test indeterminate":"Fewer than 3 valid cultures"}</span></td><td>${d.alert!=null?iso(d.alert):"No record"}</td><td>${open??"No record"}</td><td>${esc(d.owner||"Unassigned")}</td><td class="${over?"over":""}">${due!=null?iso(due)+(over?" (overdue)":""):"No record"}</td><td>${d.con>0?"Recollect sputum, check transport":"Repeat test, specialist review"}</td></tr>`}).join("")||'<tr><td colspan="8">No open alerts</td></tr>';
+  $("queue").innerHTML=D.filter(d=>d.age>=15&&!d.read).sort((a,b)=>b.cad-a.cad).slice(0,10).map(d=>`<tr class="click" tabindex="0" role="button" data-id="${esc(d.id)}"><td>${esc(d.id)}</td><td>${esc(d.site)}</td><td>${d.age}</td><td>${iso(d.cxr)}</td><td><b>${d.cad}</b></td><td>${d.sym?"Yes":"No"}</td><td><span class="tag ${d.ref?"t-hold":"t-prog"}">${d.ref?"Sputum referred, read pending":"Awaiting radiologist read"}</span></td></tr>`).join("")||'<tr><td colspan="7">No unread X-rays</td></tr>';
+  whatif(D);cascade(D);report(f,tg);
 }
-function drawTrend(D){
+
+// Step 4. What-if threshold with CIs and subgroups
+function whatif(D){
+  const t=+$("thr").value;$("thrv").textContent=t;
+  const A=D.filter(d=>d.age>=15&&d.dx!=null),pos=d=>d.cad>=t||d.sym;
+  if(!A.length){$("thrm").innerHTML="";$("sub").innerHTML="";$("thrnote").textContent="Your data has no final_dx column, so accuracy cannot be shown.";return}
+  const m=G=>{const P=G.filter(d=>d.dx),N=G.filter(d=>!d.dx),tp=P.filter(pos).length,tn=N.filter(d=>!pos(d)).length,sent=G.filter(pos).length;return{P:P.length,N:N.length,tp,tn,sent,n:G.length}};
+  const r=m(A);
+  $("thrm").innerHTML=[[pct(r.tp,r.P),"sensitivity",0,ci(r.tp,r.P)],[pct(r.tn,r.N),"specificity",0,ci(r.tn,r.N)],[pct(r.tp,r.sent),"positive predictive value",0,ci(r.tp,r.sent)],[Math.round(1000*r.sent/r.n),"sputum tests per 1,000 screened"],[r.P-r.tp,"TB cases missed",r.P-r.tp>0]]
+    .map(([v,l,h,s])=>`<div class="k${h?" hot":""}"><b>${esc(v)}</b><span>${esc(l)}</span>${s?`<small>${esc(s)}</small>`:""}</div>`).join("");
+  $("thrnote").textContent=`Adults 15 and over with a final diagnosis (${r.n}). ${SRC=="sample"?"In this sample the diagnosis is simulated for everyone.":""} In real programs only referred people get cultures, so sensitivity is biased upward unless missed cases are followed up. Model name, version and calibration method should be shown here for a real reader.`;
+  const grp=[...SITES.map(s=>[s,d=>d.site==s]),["Female",d=>d.sex=="F"],["Male",d=>d.sex=="M"],["Age 15-34",d=>d.age<35],["Age 35-54",d=>d.age>=35&&d.age<55],["Age 55+",d=>d.age>=55]];
+  $("sub").innerHTML=grp.map(([g,fn])=>{const x=m(A.filter(fn));return`<tr><td>${esc(g)}</td><td>${x.n}</td><td>${x.P}</td><td>${pct(x.tp,x.P)}</td><td>${pct(x.tn,x.N)}</td></tr>`}).join("")+`<tr><td colspan="5" class="note">HIV status is not in this data. Small groups give unstable numbers.</td></tr>`;
+}
+
+// Step 5. Latent TB cascade
+function cascade(D){
+  const L=D.filter(d=>!d.conf),st=[["IGRA tested",L.filter(d=>d.igt)],["IGRA positive",L.filter(d=>d.igp)],["Preventive treatment started",L.filter(d=>d.tps!=null)],["Preventive treatment completed",L.filter(d=>d.tpc!=null)]];
+  $("cas").innerHTML=st.map(([l,a],i)=>`<div class="k"><b>${a.length}</b><span>${l}</span><small>${i?pct(a.length,st[i-1][1].length)+" of previous step · ":""}${a.filter(d=>d.age<15).length} under 15, ${a.filter(d=>d.age>=15).length} adults</small></div>`).join("");
+}
+
+// Step 6. Monthly report for one cohort month
+function report(f,tg){
+  const M=$("rmonth").value,D=(f=="All"?data:data.filter(d=>d.site==f)),C=D.filter(d=>mon(d.cxr)==M),ref=C.filter(d=>d.ref),sp=specs(C),v=ref.map(d=>d.days).filter(x=>x!=null),cnt=k=>C.filter(d=>d.st==k).length,t=+$("thr").value;
+  $("report").textContent=`TB screening report, X-ray month ${M} (${f=="All"?"all sites":f})
+Data as of ${iso(ASOF)} · ${SRC=="sample"?"sample data":"uploaded file"} · status rules v3.0 · destination guidance: record country and version before use
+- Applicants screened: ${C.length}
+- Referred for sputum testing: ${ref.length} (${pct(ref.length,C.length)})
+- Confirmed active TB: ${C.filter(d=>d.conf).length} (rifampicin-resistant: ${C.filter(d=>d.dst=="rifampicin-resistant").length})
+- Specimen contamination: ${pct(sp.x,sp.n)} (${sp.x}/${sp.n}; ${ci(sp.x,sp.n)}; target ${tg*100}%)
+- Status now: ${Object.keys(ST).map(k=>`${ST[k][0].replace("*","")} ${cnt(k)}`).join("; ")}
+- Days to culture result: median ${q(v,.5)??"n/a"}, IQR ${q(v,.25)??"-"} to ${q(v,.75)??"-"}, ${ref.filter(d=>d.pend).length} pending
+- Open alerts from this month: ${C.filter(d=>d.st=="ind").length}, overdue: ${C.filter(d=>d.st=="ind"&&d.alert!=null&&ASOF>d.alert+DUE*DAY).length}
+- Latent TB: ${C.filter(d=>d.igp&&!d.conf).length} IGRA positive, ${C.filter(d=>d.tps!=null).length} started preventive treatment
+- AI triage threshold in use: ${THR_USED}${t!=THR_USED?` (what-if view set to ${t})`:""}
+Clearance counts meet rule criteria only; a clinician confirms each case.`;
+}
+
+function drawTrend(D,tg){
   const svg=$("trend"),W=svg.clientWidth||600,H=230,L=44,R=16,T=14,B=30;
-  const pts=MONTHS.map(m=>{const a=D.filter(d=>d.month==m&&d.abn);return{m,n:a.length,x:a.filter(d=>d.contam).length}});
-  const tn=pts.reduce((s,p)=>s+p.n,0),tx=pts.reduce((s,p)=>s+p.x,0),pb=tx/Math.max(1,tn);
-  const ym=Math.max(0.2,...pts.map(p=>p.x/Math.max(1,p.n)));
+  const pts=MONTHS.map(m=>({m,...specs(D.filter(d=>mon(d.cxr)==m))})).filter(p=>p.n>0);
+  const tn=pts.reduce((s,p)=>s+p.n,0),tx=pts.reduce((s,p)=>s+p.x,0),pb=tx/Math.max(1,tn),ul=p=>pb+3*Math.sqrt(pb*(1-pb)/Math.max(1,p.n));
+  const ym=Math.max(tg*2,...pts.map(p=>p.x/Math.max(1,p.n)));
   const X=i=>L+i*(W-L-R)/Math.max(1,pts.length-1),Y=v=>T+(1-v/ym)*(H-T-B);
-  let g="";for(const v of [0,0.05,0.1,0.15,0.2].filter(v=>v<=ym))g+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end">${v*100}%</text>`;
-  const ucl=pts.map((p,i)=>`${X(i)},${Y(Math.min(ym,pb+3*Math.sqrt(pb*(1-pb)/Math.max(1,p.n))))}`).join(" ");
-  g+=`<polyline points="${ucl}" fill="none" stroke="var(--ink)" stroke-dasharray="5 4"/>`;
+  let g="";for(let k=0;k<=4;k++){const v=ym*k/4;g+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end">${(v*100).toFixed(1)}%</text>`}
+  g+=`<polyline points="${pts.map((p,i)=>`${X(i)},${Y(Math.min(ym,ul(p)))}`).join(" ")}" fill="none" stroke="var(--ink)" stroke-dasharray="5 4"/>`;
   g+=`<line x1="${L}" x2="${W-R}" y1="${Y(pb)}" y2="${Y(pb)}" stroke="var(--br)" opacity=".6"/>`;
   g+=`<polyline points="${pts.map((p,i)=>`${X(i)},${Y(p.x/Math.max(1,p.n))}`).join(" ")}" fill="none" stroke="var(--mg)" stroke-width="2.5"/>`;
-  pts.forEach((p,i)=>{const r=p.x/Math.max(1,p.n),u=pb+3*Math.sqrt(pb*(1-pb)/Math.max(1,p.n)),out=r>u;
-    g+=`<circle cx="${X(i)}" cy="${Y(r)}" r="${out?7:4.5}" fill="${out?"var(--mg)":"var(--card)"}" stroke="var(--mg)" stroke-width="2"><title>${esc(p.m)}: ${p.x}/${p.n}</title></circle><text x="${X(i)}" y="${H-8}" text-anchor="middle">${esc(p.m.slice(2))}</text>`});
+  pts.forEach((p,i)=>{const r=p.x/Math.max(1,p.n),out=r>ul(p);
+    g+=`<circle cx="${X(i)}" cy="${Y(r)}" r="${out?7:4.5}" fill="${out?"var(--mg)":"var(--card)"}" stroke="var(--mg)" stroke-width="2"><title>${esc(p.m)}: ${p.x}/${p.n}</title></circle><text x="${X(i)}" y="${H-8}" text-anchor="middle">${esc(p.m.slice(2))}${out?" !":""}</text>`});
   svg.setAttribute("viewBox",`0 0 ${W} ${H}`);svg.innerHTML=g;
+  $("trendtab").innerHTML=pts.map(p=>`<tr><td>${p.m}</td><td>${p.x}</td><td>${p.n}</td><td>${pct(p.x,p.n)}</td><td>${(ul(p)*100).toFixed(1)}%${p.x/Math.max(1,p.n)>ul(p)?" (above)":""}</td></tr>`).join("");
 }
-function detail(id){const d=data.find(x=>x.id==id);if(!d)return;const el=$("detail");el.hidden=false;
-  const ev=[["Chest X-ray read",`CAD score ${d.cad}${d.sym?", symptoms reported":""}`]];
-  if(d.abn)ev.push(["Sputum collected","3 specimens, smear, culture and molecular test"]);
-  if(d.contam)ev.push(["Culture contaminated","No valid result; recollection requested"]);
-  if(d.ind)ev.push(["Indeterminate result","Repeat test and specialist review"]);
-  if(d.pos)ev.push(["Active TB confirmed","Drug-susceptibility testing sent; DOT started"]);
-  if(d.tx=="complete")ev.push(["Treatment complete","Follow-up culture negative"]);
-  ev.push(["Current status",ST[d.st][0]+(["prog","ind","tx"].includes(d.st)?", travel on hold":"")]);
-  el.innerHTML=`<h3 style="margin:0">${esc(d.id)} · ${esc(d.site)} · age ${d.age} · ${esc(d.month)}</h3><ul class="tl">${ev.map(([a,b])=>`<li><b>${esc(a)}</b><br><span class="note">${esc(b)}</span></li>`).join("")}</ul>`;
-  el.scrollIntoView({behavior:"smooth",block:"nearest"});}
-for(const tb of ["alerts","queue"]){$(tb).addEventListener("click",e=>{const r=e.target.closest("tr[data-id]");if(r)detail(r.dataset.id)});$(tb).addEventListener("keydown",e=>{const r=e.target.closest("tr[data-id]");if(r&&e.key=="Enter")detail(r.dataset.id)})}
-function fillSites(){$("site").innerHTML=["All",...SITES].map(s=>`<option>${esc(s)}</option>`).join("")}
-$("site").onchange=render;$("thr").oninput=render;
-$("regen").onclick=()=>{seed=Math.floor(Math.random()*1e6)+1;gen();fillSites();$("srcnote").dataset.src="";$("srcnote").textContent="Sample data: 1,200 made-up applicants over six months across four made-up sites. No real people.";$("detail").hidden=true;render()};
-$("csv").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{
-  const rows=(await f.text()).trim().split(/\r?\n/).map(l=>l.split(",").map(x=>x.trim()));const hd=rows.shift().map(h=>h.toLowerCase());
-  const g=(r,k)=>r[hd.indexOf(k)];const b=v=>v=="1"||/^true$/i.test(v||"");
-  data=rows.filter(r=>r.length>=hd.length).map(r=>({id:g(r,"id"),site:g(r,"site"),age:+g(r,"age"),sym:b(g(r,"symptoms")),cad:+g(r,"cad"),contam:b(g(r,"contaminated")),ind:b(g(r,"indeterminate")),pos:b(g(r,"positive")),tb:hd.includes("positive")?b(g(r,"positive")):null,tx:g(r,"treatment")||"none",days:g(r,"days")===""?null:+g(r,"days"),month:g(r,"month"),igra:b(g(r,"igra_positive"))}));
-  if(!data.length)throw new Error("no rows");
-  status();SITES=[...new Set(data.map(d=>d.site))].sort();MONTHS=[...new Set(data.map(d=>d.month))].sort().slice(-6);fillSites();
-  $("srcnote").dataset.src="uploaded file";$("srcnote").textContent=`Your file: ${data.length} applicants, ${SITES.length} sites.`;$("csvmsg").textContent="Loaded";render();
-}catch(err){$("csvmsg").textContent="Could not read this file. Check the column names."}};
+
+// Step 7. Case detail: only events recorded in the data
+function detail(id){const d=data.find(x=>x.id==id);if(!d)return;const el=$("detail"),NR="No record";
+  const ev=[[iso(d.cxr),"Chest X-ray",`CAD score ${d.cad}; ${d.read?"read by radiologist":"not yet read"}${d.sym?"; symptoms reported":""}`]];
+  if(d.ref){ev.push(["","Referred for sputum testing",d.spec?`${d.spec} specimens recorded`:"Specimens: "+NR]);
+    if(d.mpos||d.mind)ev.push(["","Molecular test",d.mpos?"Positive":"Indeterminate"]);
+    ev.push([d.res!=null?iso(d.res):"","Culture result",d.pend?"Pending":d.valid!=null?`${d.valid} valid, ${d.con} contaminated, ${d.cpos?"positive":"no positive culture"}`:NR]);
+    if(d.alert!=null)ev.push([iso(d.alert),"Alert raised",`${d.owner||"Unassigned"}${d.rep?"; resolved by repeat":""}`]);}
+  if(d.conf){ev.push(["","Drug-susceptibility test",d.dst||NR]);ev.push([d.txs!=null?iso(d.txs):"","Treatment start",d.txs!=null?"Recorded":NR]);
+    ev.push([d.txe!=null?iso(d.txe):"","Treatment end",d.txe!=null?"Recorded":d.txs!=null?"Ongoing":NR]);if(d.txe!=null)ev.push(["","Follow-up culture",d.fu?"Negative":NR]);}
+  if(d.igt)ev.push(["","IGRA",d.igp?"Positive":"Negative"]);
+  if(d.tps!=null)ev.push([iso(d.tps),"Preventive treatment start",d.tpc!=null?`Completed ${iso(d.tpc)}`:"Completion: "+NR]);
+  ev.push(["","Current status",ST[d.st][0]]);
+  el.hidden=false;el.innerHTML=`<h3 style="margin:0">${esc(d.id)} · ${esc(d.site)} · age ${d.age}</h3><p class="note">Only events recorded in the data are shown. Blank dates were not recorded.</p><ul class="tl">${ev.map(([t,a,b])=>`<li><b>${esc(a)}</b>${t?` · ${t}`:""}<br><span class="note">${esc(b)}</span></li>`).join("")}</ul>`;
+  el.focus();el.scrollIntoView({behavior:"smooth",block:"nearest"});}
+for(const tb of ["alerts","queue"]){$(tb).addEventListener("click",e=>{const r=e.target.closest("tr[data-id]");if(r)detail(r.dataset.id)});$(tb).addEventListener("keydown",e=>{const r=e.target.closest("tr[data-id]");if(r&&(e.key=="Enter"||e.key==" ")){e.preventDefault();detail(r.dataset.id)}})}
+
+// Step 8. CSV: template, parser with quotes, validation
+const COLS=["id","site","age","sex","symptoms","cxr_date","cxr_read","cad","referred","specimens_tested","specimens_contaminated","valid_cultures","culture_positive","molecular_positive","molecular_indeterminate","result_pending","result_date","alert_date","alert_owner","repeat_resolved","dst_result","treatment_start","treatment_end","followup_culture_negative","igra_tested","igra_positive","tpt_start","tpt_complete","final_dx"];
+const REQ=["id","site","age","symptoms","cxr_date","cad","referred"];
+$("tpl").onclick=()=>{const ex=["A-1,Site A,34,F,0,2026-10-02,1,72,1,3,1,2,0,0,0,0,2026-11-08,2026-11-08,Lab QA,0,,,,,1,0,,,0","A-2,Site B,41,M,1,2026-10-05,1,88,1,3,0,3,1,1,0,0,2026-11-10,,,,susceptible,2026-10-10,,,1,1,,,1"];
+  const u=URL.createObjectURL(new Blob([COLS.join(",")+"\n"+ex.join("\n")+"\n"],{type:"text/csv"}));const a=document.createElement("a");a.href=u;a.download="tb_screening_template.csv";a.click();URL.revokeObjectURL(u)};
+function parseCSV(t){const rows=[];let row=[],f="",qq=false;for(let i=0;i<t.length;i++){const c=t[i];if(qq){if(c=='"'){if(t[i+1]=='"'){f+='"';i++}else qq=false}else f+=c}else if(c=='"')qq=true;else if(c==","){row.push(f);f=""}else if(c=="\n"||c=="\r"){if(c=="\r"&&t[i+1]=="\n")i++;row.push(f);rows.push(row);row=[];f=""}else f+=c}if(f!==""||row.length){row.push(f);rows.push(row)}return rows.filter(r=>r.some(x=>x.trim()!==""))}
+function load(text){
+  const rows=parseCSV(text.replace(/^﻿/,""));if(!rows.length)throw new Error("The file is empty.");
+  const hd=rows.shift().map(h=>h.trim().toLowerCase()),miss=REQ.filter(k=>!hd.includes(k));
+  if(miss.length)throw new Error("Missing required columns: "+miss.join(", "));
+  const errs=[],seen=new Set(),out=[];let mx=0;
+  rows.forEach((r,ix)=>{const line=ix+2,E=[],g=k=>{const i=hd.indexOf(k);return i<0?"":(r[i]??"").trim()};
+    const bool=(k,def=false)=>{const v=g(k).toLowerCase();if(v==="")return def;if(["1","true","yes"].includes(v))return true;if(["0","false","no"].includes(v))return false;E.push(`${k} must be 1 or 0`);return def};
+    const num=(k,lo,hi,req)=>{const v=g(k);if(v===""){if(req)E.push(`${k} is required`);return null}const n=Number(v);if(!Number.isFinite(n)||n<lo||n>hi){E.push(`${k} must be ${lo} to ${hi}`);return null}return n};
+    const dt=(k,req)=>{const v=pd(g(k));if(v==null){if(req)E.push(`${k} is required`);return null}if(Number.isNaN(v)){E.push(`${k} must be a real date YYYY-MM-DD`);return null}mx=Math.max(mx,v);return v};
+    const id=g("id");if(!id)E.push("id is required");else if(seen.has(id))E.push(`duplicate id ${id}`);
+    if(!g("site"))E.push("site is required");
+    const d={id,site:g("site"),age:num("age",0,120,1),sex:g("sex").toUpperCase(),sym:bool("symptoms"),cxr:dt("cxr_date",1),read:bool("cxr_read",true),cad:num("cad",0,100,1),ref:bool("referred"),
+      spec:num("specimens_tested",0,20)??0,con:num("specimens_contaminated",0,20)??0,valid:num("valid_cultures",0,20),cpos:bool("culture_positive"),mpos:bool("molecular_positive"),mind:bool("molecular_indeterminate"),
+      pend:bool("result_pending"),res:dt("result_date"),alert:dt("alert_date"),owner:g("alert_owner"),rep:bool("repeat_resolved"),dst:g("dst_result"),txs:dt("treatment_start"),txe:dt("treatment_end"),fu:bool("followup_culture_negative"),
+      igt:bool("igra_tested"),igp:bool("igra_positive"),tps:dt("tpt_start"),tpc:dt("tpt_complete"),dx:hd.includes("final_dx")&&g("final_dx")!==""?bool("final_dx"):null};
+    if(d.con>d.spec)E.push("specimens_contaminated is more than specimens_tested");
+    if(d.valid!=null&&d.valid>d.spec)E.push("valid_cultures is more than specimens_tested");
+    if(E.length)errs.push(`Row ${line}: ${E.join("; ")}`);else{seen.add(id);out.push(d)}});
+  if(!out.length)throw new Error("No valid rows. "+errs.slice(0,3).join(" "));
+  return{out,errs,mx};
+}
+$("csv").onchange=async e=>{const fl=e.target.files[0];if(!fl)return;$("csverr").innerHTML="";
+  try{const{out,errs,mx}=load(await (fl.text?fl.text():new Response(fl).text()));data=out;ASOF=mx;SRC="file";SITES=[...new Set(data.map(d=>d.site))].sort();finish();
+    $("csvmsg").textContent=`Loaded ${out.length} rows${errs.length?`, skipped ${errs.length}`:""}.`;
+    $("csverr").innerHTML=errs.slice(0,20).map(x=>`<div>${esc(x)}</div>`).join("")+(errs.length>20?`<div>and ${errs.length-20} more</div>`:"");render();
+  }catch(err){$("csvmsg").textContent="Could not load this file.";$("csverr").textContent=err.message}};
 $("copy").onclick=async()=>{try{await navigator.clipboard.writeText($("report").textContent);$("cmsg").textContent="Copied"}catch(e){$("cmsg").textContent="Copy not allowed here; select the text instead"}};
+for(const k of ["site","media","rmonth"])$(k).onchange=render;$("thr").oninput=render;
+$("regen").onclick=()=>{seed=Math.floor(Math.random()*1e6)+1;gen();render()};
 new ResizeObserver(()=>render()).observe($("trend"));
-gen();fillSites();render();
+gen();render();
 }
 </script>
 </body></html>
